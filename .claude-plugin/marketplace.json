@@ -1,0 +1,6 @@
+{
+  "name": "weekly-usage",
+  "description": "Claude plan usage from a button under the prompt box",
+  "owner": { "name": "chrisperk" },
+  "plugins": [{ "name": "weekly-usage", "source": "./" }]
+}

@@ -1,0 +1,8 @@
+{
+  "name": "weekly-usage",
+  "version": "0.1.0",
+  "description": "Shows your 5-hour and weekly Claude usage from a button under the prompt box",
+  "author": { "name": "chrisperk" },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}
