@@ -1,4 +1,4 @@
-# weekly-usage
+# claude-weekly-usage
 
 A Claude Code mod that shows your plan usage from a button under the prompt box.
 
@@ -10,7 +10,7 @@ A Claude Code mod that shows your plan usage from a button under the prompt box.
 Type this at the prompt of a terminal Claude Code session:
 
 ```
-/plugin install weekly-usage --marketplace chrisperk/weekly-usage
+/plugin install weekly-usage --marketplace chrisperk/claude-weekly-usage
 ```
 
 Installing means trusting this repository, including later updates to it.
