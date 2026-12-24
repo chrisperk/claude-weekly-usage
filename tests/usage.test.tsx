@@ -27,6 +27,19 @@ const NOW = Date.UTC(2026, 11, 22, 18)
 const configAt = (fetchedAtMs: number) =>
   JSON.stringify({ cachedUsageUtilization: { fetchedAtMs }, other: 'private' })
 
+// The current test's clock. A click only starts the check: a timer runs it.
+let timers: { advance: (ms: number) => Promise<void> }
+
+const settle = async () => {
+  for (let i = 0; i < 1000; i += 1) await Promise.resolve()
+}
+
+/** Lets the check a click started run as far as it can. */
+const checked = async () => {
+  await timers.advance(0)
+  await settle()
+}
+
 // Stands for the engine: a clock, an environment and a process runner.
 const world = (
   on: On,
@@ -62,6 +75,7 @@ const world = (
     return text === null ? { deny: 'no such file' } : { value: text }
   })
   const clock = mock.clock(on, { now: NOW })
+  timers = clock
   mock.env(on, { HOME: '/home/someone', ...env })
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
@@ -122,8 +136,10 @@ const screen = async ($: Engine) => {
     foot,
     findAll: band.findAll,
     find: band.find,
-    press: ({ key }: { key: 'toggle' | 'refresh' }) =>
-      key === 'toggle' ? foot.press({ key }) : band.press({ key }),
+    press: async ({ key }: { key: 'toggle' | 'refresh' }) => {
+      await (key === 'toggle' ? foot.press({ key }) : band.press({ key }))
+      await checked()
+    },
     unmount: async () => {
       await band.unmount()
       await foot.unmount()
@@ -219,11 +235,10 @@ test('a run that times out says so', async ($, on) => {
     gate.fail = () => reject(new Error('killed'))
   }))
   const ui = await screen($)
-  const pressed = open(ui)
-  for (let i = 0; i < 1000 && gate.fail === undefined; i += 1) await Promise.resolve()
+  await open(ui)
   await clock.advance(15_000)
   gate.fail?.()
-  await pressed
+  await settle()
 
   expect(await shown(ui)).toContain('timed out after 15 s')
   await ui.unmount()
@@ -350,6 +365,7 @@ test('a survey hides the panel and leaves the footer control', async ($, on) => 
   const foot = await footer($)
   const band = await mount($, true)
   await foot.press({ key: 'toggle' })
+  await checked()
 
   expect(calls.length).toBe(1)
   expect(await shown(band)).toBe('other band')
@@ -368,13 +384,12 @@ test('session start clears a busy flag left behind', async ($, on) => {
   world(on, () => new Promise<Ran>(resolve => waiting.push(resolve)))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   const ui = await screen($)
-  const pressed = open(ui)
-  for (let i = 0; i < 1000 && waiting.length === 0; i += 1) await Promise.resolve()
+  await open(ui)
   const before = await label(ui, 'refresh')
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const after = await label(ui, 'refresh')
   for (const resolve of waiting) resolve(ok(SAMPLE))
-  await pressed
+  await settle()
 
   expect(before).toBe('Checking usage…')
   expect(after).toBe('Refresh usage')
@@ -385,20 +400,15 @@ test('clicks while a check runs spawn nothing more', async ($, on) => {
   const waiting: ((ran: Ran) => void)[] = []
   const { calls } = world(on, () => new Promise<Ran>(resolve => waiting.push(resolve)))
   const ui = await screen($)
-  const clicks = [open(ui)]
-  for (let i = 0; i < 1000 && waiting.length === 0; i += 1) await Promise.resolve()
-  const settle = async () => {
-    for (let i = 0; i < 200; i += 1) await Promise.resolve()
-  }
+  await open(ui)
   // Refresh, close, open again: none may start a second process.
   for (const key of ['refresh', 'toggle', 'toggle'] as const) {
-    clicks.push(ui.press({ key }))
-    await settle()
+    await ui.press({ key })
   }
   const spawned = calls.length
   const busy = await shown(ui)
   for (const resolve of waiting) resolve(ok(SAMPLE))
-  await Promise.all(clicks)
+  await settle()
 
   expect(spawned).toBe(1)
   expect(calls.length).toBe(1)
@@ -496,6 +506,7 @@ test('the terminal has the footer control and words only', async ($, on) => {
 
   expect(await band.find({ key: 'toggle' })).toBeUndefined()
   await foot.press({ key: 'toggle' })
+  await checked()
 
   expect(calls.length).toBe(1)
   expect(await shown(band)).toContain('Weekly · all models')
@@ -517,6 +528,7 @@ test('where there is no footer the control stays above the prompt', async ($, on
 
     expect((await band.find({ key: 'toggle' }))?.props?.label).toBe(figure)
     if (isShut) await band.press({ key: 'toggle' })
+    await checked()
 
     expect(await shown(band)).toContain('Weekly · all models')
     expect((await band.find({ key: 'toggle' }))?.props?.label).toBe('Weekly - 23%')
@@ -539,8 +551,7 @@ test('a check over an earlier reading shows it as older', async ($, on) => {
   await ui.press({ key: 'toggle' })
   isHeld = true
   // Reopening starts the check.
-  const reopened = open(ui)
-  for (let i = 0; i < 1000 && waiting.length === 0; i += 1) await Promise.resolve()
+  await open(ui)
   const during = await shown(ui)
   const bars = async () =>
     (await ui.findAll({ type: 'Box' }))
@@ -550,7 +561,7 @@ test('a check over an earlier reading shows it as older', async ($, on) => {
   const busyLabels = (await ui.findAll({ type: 'Text', text: /limit$|^Weekly/ }))
     .map(found => (found.props as { dimColor?: boolean }).dimColor)
   for (const resolve of waiting) resolve(ok(SAMPLE))
-  await reopened
+  await settle()
 
   expect(during).toContain('Checking… · older reading from 12:00 PM')
   expect(busyBars).toEqual(['inactive', 'inactive', 'inactive'])
@@ -608,7 +619,7 @@ test('a January reset seen in late December is next year', async ($, on) => {
 test('the panel fills before a slow store write, and the footer follows it', async ($, on) => {
   const writes: (() => void)[] = []
   let weekly: unknown
-  mock.clock(on, { now: NOW })
+  timers = mock.clock(on, { now: NOW })
   mock.env(on, {})
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
@@ -627,11 +638,10 @@ test('the panel fills before a slow store write, and the footer follows it', asy
     return { value: undefined }
   })
   const ui = await screen($)
-  const pressed = open(ui)
-  for (let i = 0; i < 1000 && writes.length === 0; i += 1) await Promise.resolve()
+  await open(ui)
   const during = await shown(ui)
   for (const resolve of writes) resolve()
-  await pressed
+  await settle()
 
   expect(during).toContain('Weekly · all models')
   expect(during).not.toContain('Checking')
@@ -653,4 +663,37 @@ test('a moved config folder is read from there', async ($, on) => {
   await open(ui)
 
   expect(reads).toEqual(['/cfg/.claude.json'])
+})
+
+test('a click is answered while a slow check still runs', async ($, on) => {
+  const waiting: ((ran: Ran) => void)[] = []
+  const { clock } = world(on, () => new Promise<Ran>(resolve => waiting.push(resolve)))
+  const band = await mount($)
+  const foot = await footer($)
+  let answered = 0
+  const click = async (press: Promise<unknown>) => {
+    void press.then(() => (answered += 1))
+    await checked()
+  }
+
+  await click(foot.press({ key: 'toggle' }))
+  expect(waiting.length).toBe(1)
+  expect(answered).toBe(1)
+  expect(await shown(band)).toContain('Checking…')
+
+  // Past the 10 seconds a click may take, the numbers still arrive.
+  await clock.advance(12_000)
+  waiting[0]?.(ok(SAMPLE))
+  await settle()
+  expect(await shown(band)).toContain('Weekly · all models')
+  expect((await foot.find({ key: 'toggle' }))?.props?.label).toBe('Weekly - 23%')
+
+  await click(band.press({ key: 'refresh' }))
+  expect(waiting.length).toBe(2)
+  expect(answered).toBe(2)
+  waiting[1]?.(ok(SAMPLE.replace('23% used', '31% used')))
+  await settle()
+  expect((await foot.find({ key: 'toggle' }))?.props?.label).toBe('Weekly - 31%')
+  await band.unmount()
+  await foot.unmount()
 })

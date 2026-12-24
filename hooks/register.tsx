@@ -75,15 +75,8 @@ const readingFrom = (
 // Set before the first await, so two clicks cannot both get past it.
 let isRunning = false
 
-const refresh = async ($: EngineInterface) => {
-  if (isRunning) {
-    return
-  }
-
-  isRunning = true
-
+const check = async ($: EngineInterface) => {
   try {
-    await update($, view, old => ({ ...old, isBusy: true }))
     const startedAt = await $.clock.now()
 
     try {
@@ -194,6 +187,28 @@ const refresh = async ($: EngineInterface) => {
     }
   } finally {
     isRunning = false
+  }
+}
+
+// A click must be answered within 10 seconds or Claude Code cancels it and
+// whatever it waits on. The check can take longer, so a timer runs it.
+const refresh = async ($: EngineInterface) => {
+  if (isRunning) {
+    return
+  }
+
+  isRunning = true
+
+  try {
+    await update($, view, old => ({ ...old, isBusy: true }))
+    $.clock.after(0, () => {
+      check($).catch(() => {
+        $.ui.log('weekly-usage: the usage check could not be shown', { to: 'debug' })
+      })
+    })
+  } catch (thrown) {
+    isRunning = false
+    throw thrown
   }
 }
 
